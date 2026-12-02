@@ -86,3 +86,145 @@ for (const file of fs.readdirSync(root).filter(name => name.endsWith('.html'))) 
     assert.doesNotThrow(() => new vm.Script(code, {filename:file}));
   });
 }
+
+
+function paginaEmprestimos({ result = true, status = 200, confirmado = true,
+                            jsonInvalido = false, offline = false } = {}) {
+  const state = browser(status);
+  state.toasts = [];
+  state.refreshes = 0;
+  state.elementos = {
+    selectUsuario: { value: '7' },
+    selectLivro: { value: '9' },
+    dataPrevista: { value: new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10) },
+    modalEmprestimo: { style: { display: 'flex' } },
+  };
+  state.context.document.getElementById = id => state.elementos[id] ?? null;
+  state.context.console = { log() {}, warn() {}, error() {} };
+  state.context.fetch = async (url, options) => {
+    state.requests.push({ url, options });
+    if (offline) throw new Error('Falha sintética de rede');
+    return {
+      status,
+      ok: status >= 200 && status < 300,
+      async json() {
+        if (jsonInvalido) throw new SyntaxError('JSON sintético inválido');
+        return result;
+      },
+    };
+  };
+  const html = fs.readFileSync(path.join(root, 'emprestimos.html'), 'utf8');
+  const inline = [...html.matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/g)]
+    .map(([, , code]) => code).join('\n');
+  vm.runInContext(inline, state.context);
+  state.context.showToast = (type, title, message) => state.toasts.push({ type, title, message });
+  state.context.showConfirm = async () => confirmado;
+  state.context.carregarDados = () => { state.refreshes++; };
+  return state;
+}
+
+test('empréstimo recusado pela API mantém formulário aberto e não anuncia sucesso', async () => {
+  const state = paginaEmprestimos({ result: false });
+  await vm.runInContext('realizarEmprestimo()', state.context);
+  assert.equal(state.requests.length, 1);
+  assert.equal(state.toasts.length, 1);
+  assert.equal(state.toasts[0].type, 'error');
+  assert.match(state.toasts[0].message, /Não foi possível realizar/);
+  assert.equal(state.elementos.modalEmprestimo.style.display, 'flex');
+  assert.equal(state.refreshes, 0);
+});
+
+test('devolução recusada pela API não anuncia sucesso nem atualiza a lista', async () => {
+  const state = paginaEmprestimos({ result: false });
+  await vm.runInContext('registrarDevolucao(31)', state.context);
+  assert.equal(state.toasts.length, 1);
+  assert.equal(state.toasts[0].type, 'error');
+  assert.match(state.toasts[0].message, /Não foi possível registrar/);
+  assert.equal(state.refreshes, 0);
+});
+
+test('empréstimo confirmado mantém payload, token, fechamento e atualização da lista', async () => {
+  const state = paginaEmprestimos();
+  await vm.runInContext('realizarEmprestimo()', state.context);
+  assert.equal(state.requests.length, 1);
+  assert.equal(state.requests[0].url, '/api/emprestimos');
+  assert.equal(state.requests[0].options.method, 'POST');
+  assert.equal(state.requests[0].options.headers.get('Authorization'), 'Bearer token-de-teste');
+  const body = JSON.parse(state.requests[0].options.body);
+  assert.equal(body.usuarioId, 7);
+  assert.equal(body.livroId, 9);
+  assert.ok(body.dias > 0);
+  assert.equal(state.toasts[0].type, 'success');
+  assert.equal(state.elementos.modalEmprestimo.style.display, 'none');
+  assert.equal(state.refreshes, 1);
+});
+
+test('devolução confirmada mantém endpoint, token e atualização da lista', async () => {
+  const state = paginaEmprestimos();
+  await vm.runInContext('registrarDevolucao(31)', state.context);
+  assert.equal(state.requests.length, 1);
+  assert.equal(state.requests[0].url, '/api/emprestimos/devolucao/31');
+  assert.equal(state.requests[0].options.method, 'PUT');
+  assert.equal(state.requests[0].options.headers.get('Authorization'), 'Bearer token-de-teste');
+  assert.equal(state.toasts[0].type, 'success');
+  assert.equal(state.refreshes, 1);
+});
+
+test('erro HTTP não é tratado como sucesso mesmo com corpo verdadeiro', async () => {
+  for (const operation of ['realizarEmprestimo()', 'registrarDevolucao(31)']) {
+    const state = paginaEmprestimos({ status: 500, result: true });
+    await vm.runInContext(operation, state.context);
+    assert.equal(state.toasts[0].type, 'error');
+    assert.equal(state.refreshes, 0);
+    assert.equal(state.elementos.modalEmprestimo.style.display, 'flex');
+  }
+});
+
+test('resposta JSON inválida não fecha formulário nem anuncia sucesso', async () => {
+  for (const operation of ['realizarEmprestimo()', 'registrarDevolucao(31)']) {
+    const state = paginaEmprestimos({ jsonInvalido: true });
+    await vm.runInContext(operation, state.context);
+    assert.equal(state.toasts[0].type, 'error');
+    assert.equal(state.refreshes, 0);
+    assert.equal(state.elementos.modalEmprestimo.style.display, 'flex');
+  }
+});
+
+test('cancelar a confirmação de devolução não consulta a API', async () => {
+  const state = paginaEmprestimos({ confirmado: false });
+  await vm.runInContext('registrarDevolucao(31)', state.context);
+  assert.equal(state.requests.length, 0);
+  assert.equal(state.toasts.length, 0);
+  assert.equal(state.refreshes, 0);
+});
+
+test('campos ausentes continuam bloqueando empréstimo antes da API', async () => {
+  const state = paginaEmprestimos();
+  state.elementos.selectLivro.value = '';
+  await vm.runInContext('realizarEmprestimo()', state.context);
+  assert.equal(state.requests.length, 0);
+  assert.equal(state.toasts[0].type, 'error');
+  assert.equal(state.elementos.modalEmprestimo.style.display, 'flex');
+});
+
+test('somente booleano true confirma a operação, sem aceitar valores truthy', async () => {
+  for (const result of [null, 'true', 'false', {}, []]) {
+    for (const operation of ['realizarEmprestimo()', 'registrarDevolucao(31)']) {
+      const state = paginaEmprestimos({ result });
+      await vm.runInContext(operation, state.context);
+      assert.equal(state.toasts[0].type, 'error');
+      assert.equal(state.refreshes, 0);
+      assert.equal(state.elementos.modalEmprestimo.style.display, 'flex');
+    }
+  }
+});
+
+test('falha de rede não anuncia sucesso nem descarta dados do formulário', async () => {
+  for (const operation of ['realizarEmprestimo()', 'registrarDevolucao(31)']) {
+    const state = paginaEmprestimos({ offline: true });
+    await vm.runInContext(operation, state.context);
+    assert.equal(state.toasts[0].type, 'error');
+    assert.equal(state.refreshes, 0);
+    assert.equal(state.elementos.modalEmprestimo.style.display, 'flex');
+  }
+});

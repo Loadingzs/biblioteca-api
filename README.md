@@ -153,7 +153,7 @@ node --test src/test/js/auth.test.cjs
 
 No Linux/macOS, substitua `.\mvnw.cmd` por `sh ./mvnw`. Os testes Java usam **H2 em memória**, sem credenciais ou conexão com o MySQL local.
 
-A suíte cobre login, assinatura/expiração de JWT, permissões, proteção dos hashes, criação/edição de credenciais, bootstrap e persistência pelos três repositórios. Os testes JavaScript verificam o envio do token, tratamento de sessão e scripts das páginas.
+A suíte cobre login, assinatura/expiração de JWT, permissões, proteção dos hashes, criação/edição de credenciais, bootstrap e persistência pelos três repositórios. Os testes JavaScript verificam o envio do token, tratamento de sessão e scripts das páginas. A tela de empréstimos só confirma empréstimo ou devolução quando a API retorna o booleano `true`; os testes também verificam recusas com HTTP 200, erros e preservação do formulário.
 
 O workflow em [Actions](https://github.com/Loadingzs/biblioteca-api/actions) executa essas verificações nos pushes e pull requests, sem segredos externos.
 

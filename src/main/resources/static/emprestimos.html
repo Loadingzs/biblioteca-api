@@ -184,7 +184,7 @@
             if (dias <= 0) { showToast('error', null, '❌ Data deve ser futura!'); return; }
             try {
                 const res = await fetchWithAuth(`${API_URL}/emprestimos`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ livroId: lid, usuarioId: uid, dias }) });
-                if (res.ok) { showToast('success', null, '✅ Empréstimo realizado!'); fecharModalEmprestimo(); carregarDados(); } else showToast('error', null, '❌ Erro');
+                if (res.ok && (await res.json()) === true) { showToast('success', null, '✅ Empréstimo realizado!'); fecharModalEmprestimo(); carregarDados(); } else showToast('error', null, 'Não foi possível realizar o empréstimo. Verifique os dados e tente novamente.');
             } catch (e) { showToast('error', null, '❌ Erro de conexão'); console.error(e); }
         }
 
@@ -192,7 +192,7 @@
             if (!(await showConfirm('📖 Registrar devolução?'))) return;
             try {
                 const res = await fetchWithAuth(`${API_URL}/emprestimos/devolucao/${id}`, { method: 'PUT' });
-                if (res.ok) { showToast('success', null, '✅ Devolução registrada!'); carregarDados(); } else showToast('error', null, '❌ Erro');
+                if (res.ok && (await res.json()) === true) { showToast('success', null, '✅ Devolução registrada!'); carregarDados(); } else showToast('error', null, 'Não foi possível registrar a devolução. Atualize a lista e tente novamente.');
             } catch (e) { showToast('error', null, '❌ Erro de conexão'); console.error(e); }
         }
 
